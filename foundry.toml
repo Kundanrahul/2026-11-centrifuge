@@ -1,0 +1,69 @@
+# One Foundry project for the whole audit. Findings live under findings/<ID>/ and compile against the
+# protocol snapshot at the audited commit in lib/centrifuge-protocol (see lib/README.md).
+[profile.default]
+src = "findings"
+test = "findings"
+script = "findings"
+out = "out"
+libs = ["lib"]
+solc_version = "0.8.28"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 1
+# The protocol holds transient locks across calls and its own test base relies on isolate = false.
+# The M-01 tests opt back in to per-call isolation with a `forge-config: default.isolate = true` annotation.
+isolate = false
+ffi = false
+auto_detect_remappings = false
+ignored_error_codes = ["license", "code-size", "init-code-size", "transient-storage", "too-many-warnings"]
+fs_permissions = [
+  { access = "read", path = "out-ir" },
+  { access = "read", path = "out" },
+  { access = "read", path = "lib/centrifuge-protocol/env" },
+  { access = "read", path = "lib/centrifuge-protocol/script/anvil/env" },
+]
+remappings = [
+  "forge-std/=lib/centrifuge-protocol/lib/forge-std/src/",
+  "halmos-cheatcodes/=lib/centrifuge-protocol/lib/halmos-cheatcodes/src/",
+  "@chimera/=lib/centrifuge-protocol/lib/chimera/src/",
+  "chimera/=lib/centrifuge-protocol/lib/chimera/src/",
+  "safe-utils/=lib/centrifuge-protocol/lib/safe-utils/src/",
+  "safe-smart-account/=lib/centrifuge-protocol/lib/safe-utils/lib/safe-smart-account/contracts/",
+  "solidity-http/=lib/centrifuge-protocol/lib/safe-utils/lib/solidity-http/src/",
+  "solidity-stringutils/=lib/centrifuge-protocol/lib/safe-utils/lib/solidity-stringutils/src/",
+  "@recon/=lib/centrifuge-protocol/lib/setup-helpers/src/",
+  "setup-helpers/=lib/centrifuge-protocol/lib/setup-helpers/src/",
+  "ds-test/=lib/centrifuge-protocol/lib/chimera/lib/forge-std/lib/ds-test/src/",
+  "createx-forge/=lib/centrifuge-protocol/lib/createx-forge/",
+  "create3-gate/=lib/centrifuge-protocol/lib/create3-gate/",
+  "lib/centrifuge-protocol/lib/create3-gate/:createx-forge/script/=lib/centrifuge-protocol/script/utils/createx/",
+  "enso-weiroll/=lib/centrifuge-protocol/lib/enso-weiroll/contracts/",
+  "src/=lib/centrifuge-protocol/src/",
+  "test/=lib/centrifuge-protocol/test/",
+  "centrifuge/=lib/centrifuge-protocol/",
+]
+
+[profile.default.fuzz]
+runs = 100
+
+[profile.default.invariant]
+runs = 64
+depth = 20
+fail_on_revert = false
+
+# The protocol's deployer loads OnchainPM bytecode from out-ir/, compiled with via_ir. Build it once with
+# `FOUNDRY_PROFILE=ir forge build` before the default build.
+[profile.ir]
+src = "lib/centrifuge-protocol/src-ir"
+test = "lib/centrifuge-protocol/src-ir"
+script = "lib/centrifuge-protocol/src-ir"
+out = "out-ir"
+libs = ["lib"]
+via_ir = true
+solc_version = "0.8.28"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 1
+bytecode_hash = "none"
+cbor_metadata = false
+auto_detect_remappings = false

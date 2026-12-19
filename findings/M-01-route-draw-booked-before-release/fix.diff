@@ -1,0 +1,124 @@
+diff --git a/src/vaults/Vault.sol b/src/vaults/Vault.sol
+index 8b01696..2ac000c 100644
+--- a/src/vaults/Vault.sol
++++ b/src/vaults/Vault.sol
+@@ -1346,13 +1346,12 @@ contract Vault is Auth, Recoverable, ReentrancyProtection, IAsyncVault {
+         liquidityRoute.forward(address(this), assets);
+     }
+ 
+-    /// @dev Draws `assets` from the route into the escrow and books them. Measured on this vault's balance, not
+-    ///      the shared escrow a reentrant route could fill via a sibling, so a route cannot pass off another
+-    ///      deposit as delivery. Booked before the route runs: a route may release the pool's holdings and then call
+-    ///      code it does not control, and a permissionless sync from there would otherwise price the pool without the
+-    ///      holding and without the cash. A route that fails to deliver reverts the booking with the draw.
++    /// @dev Draws `assets` from the route into the escrow. Measured on this vault's balance, not the shared escrow a
++    ///      reentrant route could fill via a sibling, so a route cannot pass off another deposit as delivery. The
++    ///      route books each portion as cash just before it releases what pays for it, so no external call during
++    ///      the draw sees cash the pool has not yet given up a holding for. A route that fails to deliver reverts
++    ///      the booking with the draw.
+     function _provideFromRoute(uint128 assets) internal {
+-        spoke.noteDeposit(poolId, scId, asset, 0, assets);
+         uint256 balance = IERC20Metadata(asset).balanceOf(address(this));
+         liquidityRoute.provide(address(this), assets);
+         uint256 received = IERC20Metadata(asset).balanceOf(address(this)) - balance;
+diff --git a/src/vaults/liquidity/BasinLiquidityRoute.sol b/src/vaults/liquidity/BasinLiquidityRoute.sol
+index 80097d4..913ee1a 100644
+--- a/src/vaults/liquidity/BasinLiquidityRoute.sol
++++ b/src/vaults/liquidity/BasinLiquidityRoute.sol
+@@ -87,12 +87,13 @@ contract BasinLiquidityRoute is Recoverable, IBasinLiquidityRoute {
+         VaultDetails memory details = _details(vault);
+         _lines[vault].receivable += assets;
+ 
+-        // Booked before the venue is called, as the vault books the cash before calling this: the pool's balance
+-        // sheet never shows the cash without the debt while the venue runs.
++        // The debt and the cash are both booked before the venue is called: the pool's balance sheet never shows
++        // one without the other while the venue runs.
+         uint256 liabilityId = _liabilityId(details);
+         accountingToken.mint(address(this), liabilityId, assets, details.scId);
+         accountingToken.approve(address(spoke), liabilityId, assets);
+         spoke.deposit(details.poolId, details.scId, address(accountingToken), liabilityId, assets);
++        spoke.noteDeposit(details.poolId, details.scId, details.asset, 0, assets);
+ 
+         // Measured at the vault, whatever the venue reports.
+         uint256 before = IERC20(details.asset).balanceOf(vault);
+diff --git a/src/vaults/liquidity/VaultLiquidityRoute.sol b/src/vaults/liquidity/VaultLiquidityRoute.sol
+index d10ee5b..9707c2f 100644
+--- a/src/vaults/liquidity/VaultLiquidityRoute.sol
++++ b/src/vaults/liquidity/VaultLiquidityRoute.sol
+@@ -171,6 +171,9 @@ contract VaultLiquidityRoute is Recoverable, IVaultLiquidityRoute {
+         // Measured here, not at the escrow a reentrant deposit into a sibling vault can fill.
+         uint256 sharesBefore = IERC20(shareToken).balanceOf(address(this));
+         uint256 assetsBefore = IERC20(details.asset).balanceOf(address(this));
++
++        // Booked per take, with its release: a later underlying's take is not cash yet while this one runs.
++        spoke.noteDeposit(details.poolId, details.scId, details.asset, 0, assets);
+         spoke.withdraw(details.poolId, details.scId, shareToken, 0, address(this), shares.toUint128());
+ 
+         SafeTransferLib.safeApprove(shareToken, underlying, shares);
+diff --git a/src/vaults/policies/interfaces/IVaultPlugins.sol b/src/vaults/policies/interfaces/IVaultPlugins.sol
+index 8bdfd56..b056fcd 100644
+--- a/src/vaults/policies/interfaces/IVaultPlugins.sol
++++ b/src/vaults/policies/interfaces/IVaultPlugins.sol
+@@ -227,9 +227,9 @@ interface ILiquidityRoute {
+     /// @notice Transfer `assets` to the vault, which forwards them into its escrow and accounts
+     ///         them. All-or-nothing: reverts when the full amount cannot be provided.
+     /// @dev    Paid to the vault, not the shared escrow, so delivery is measured on a balance only the
+-    ///         vault moves. The vault books `assets` in the escrow before calling this, so the pool's balance
+-    ///         sheet already shows the cash while the route runs; a route that books a debt for the draw should
+-    ///         book it before it calls code it does not control, so a sync from there sees both or neither.
++    ///         vault moves. The route books what it provides in the escrow (`spoke.noteDeposit`), each portion
++    ///         together with the holding or debt that pays for it and before it calls code it does not control,
++    ///         so a sync from there sees both or neither.
+     function provide(address vault, uint128 assets) external;
+ 
+     /// @notice Offer `assets` that have just entered the escrow to be routed into the venue.
+diff --git a/test/vaults/BasinLiquidityRoute.t.sol b/test/vaults/BasinLiquidityRoute.t.sol
+index 9586a8e..109197a 100644
+--- a/test/vaults/BasinLiquidityRoute.t.sol
++++ b/test/vaults/BasinLiquidityRoute.t.sol
+@@ -145,6 +145,7 @@ contract BasinLiquidityRouteTest is Test {
+         vm.mockCall(vault, abi.encodeWithSelector(IVault.scId.selector), abi.encode(SC));
+         vm.mockCall(spoke, abi.encodeWithSelector(ISpoke.escrow.selector), abi.encode(escrow));
+         vm.mockCall(spoke, abi.encodeWithSelector(ISpoke.deposit.selector), "");
++        vm.mockCall(spoke, abi.encodeWithSelector(ISpoke.noteDeposit.selector), "");
+         vm.mockCall(spoke, abi.encodeWithSelector(ISpoke.withdraw.selector), "");
+         vm.mockCall(spoke, abi.encodeWithSelector(ISpoke.availableBalanceOf.selector), abi.encode(UNLIMITED));
+ 
+@@ -355,8 +356,8 @@ contract BasinLiquidityRouteTest is Test {
+     /// @dev Only the vault itself may pull: `provide` moves funds and records a debt against the
+     ///      vault, so a third party calling it for someone else's vault would be funding an exit
+     ///      nobody asked for.
+-    /// @dev The vault books the cash before it draws, so the route books the debt before it calls the venue: a sync
+-    ///      from inside the venue sees the pool with both or neither.
++    /// @dev The route books the debt and the cash before it calls the venue: a sync from inside the venue sees the pool
++    ///      with both or neither.
+     function testTheDebtIsBookedBeforeTheVenueIsCalled() public {
+         // Whichever of the two runs first is the revert the draw surfaces.
+         vm.mockCallRevert(spoke, abi.encodeWithSelector(ISpoke.deposit.selector), bytes("booked"));
+diff --git a/test/vaults/LiquidityRouteIntegration.t.sol b/test/vaults/LiquidityRouteIntegration.t.sol
+index d470512..bfde539 100644
+--- a/test/vaults/LiquidityRouteIntegration.t.sol
++++ b/test/vaults/LiquidityRouteIntegration.t.sol
+@@ -389,10 +389,9 @@ contract LiquidityRouteIntegrationTest is Test {
+         assertEq(route.lastForward(), 0, "a redeem offers nothing out");
+     }
+ 
+-    /// @dev The cash is booked before the route runs. A route may release the pool's holdings and then call code it does
+-    ///      not control, and a permissionless sync from there must not see the pool without both the holding and the
+-    ///      cash.
+-    function testTheDrawIsBookedBeforeTheRouteRuns() public {
++    /// @dev The vault leaves booking the draw to the route, which books each portion with the holding or debt that pays
++    ///      for it, so a permissionless sync from inside the route sees the pool with both or neither.
++    function testTheVaultLeavesBookingTheDrawToTheRoute() public {
+         vm.mockCall(spoke, abi.encodeWithSelector(ISpoke.availableBalanceOf.selector), abi.encode(uint128(100e6)));
+         route.setAvailable(1_000_000e6);
+ 
+@@ -403,7 +402,7 @@ contract LiquidityRouteIntegrationTest is Test {
+         vm.mockCallRevert(address(route), abi.encodeWithSelector(ILiquidityRoute.provide.selector), bytes("route ran"));
+ 
+         vm.prank(controller);
+-        vm.expectRevert(bytes("booked"));
++        vm.expectRevert(bytes("route ran"));
+         v.redeem(1_000e18, receiver);
+     }
+ 
