@@ -188,7 +188,7 @@ flowchart LR
 
 | ID | Title | Severity | Status | Details |
 |---|---|---|---|---|
-| M-01 | Route draw is booked as cash before later underlyings release their shares, so code in another pool can publish an inflated share price and drain the routing pool's holders | Medium | Reported / pending official results | [findings/M-01-route-draw-booked-before-release](findings/M-01-route-draw-booked-before-release/README.md) |
+| M-01 | Route draw is booked as cash before later underlyings release their shares, so code in another pool can publish an inflated share price and drain the routing pool's holders | Medium | Accepted | [findings/M-01-route-draw-booked-before-release](findings/M-01-route-draw-booked-before-release/README.md) |
 
 ---
 
