@@ -1,6 +1,5 @@
 out/
 out-ir/
 cache/
-# The audited code is in a private repository (centrifuge/protocol-internal). Keep the local copy out of any
-# published version of this folder; see lib/README.md.
+# The audited code is in a private repository (centrifuge/protocol-internal).
 lib/centrifuge-protocol/
