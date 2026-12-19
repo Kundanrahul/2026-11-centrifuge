@@ -1,6 +1,6 @@
 # Centrifuge VDK: Threat model
 
-Scope and commit: see [report.md](report.md) (`centrifuge/protocol-internal` @ `df05a1109ddeda145b310ca7ebf28e527f2cca7e`).
+Scope : see [report.md](report.md) (`centrifuge/protocol-internal`).
 
 ## 1. Assets
 
